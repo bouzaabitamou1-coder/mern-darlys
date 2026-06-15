@@ -1,0 +1,288 @@
+import { useState, useEffect, useMemo } from "react";
+import { motion } from "framer-motion";
+import { Link } from "react-router-dom";
+import { Users, Maximize2, Wifi, Bed, Check } from "lucide-react";
+import Layout from "@/components/layout/Layout";
+import SectionHeading from "@/components/ui/SectionHeading";
+import { api } from "@/lib/api";
+import { photo, roomGallery, video } from "@/data/siteMedia";
+import { useCurrency } from "@/i18n/CurrencyContext";
+
+const fadeUp = {
+  initial: { opacity: 0, y: 30 },
+  whileInView: { opacity: 1, y: 0 },
+  viewport: { once: true, margin: "-50px" },
+  transition: { duration: 0.7 },
+};
+
+type RoomCategory = "Standard" | "Deluxe" | "Suite";
+
+type StaticRoom = {
+  slug: string;
+  dbAliases: string[];
+  category: RoomCategory;
+  name: string;
+  price: number;
+  description: string;
+  extraNote?: string;
+  bed: string;
+  guestsLabel: string;
+  areaLabel: string;
+};
+
+const staticRooms: StaticRoom[] = [
+  {
+    slug: "la-classique",
+    dbAliases: ["la-classique", "standard-room"],
+    category: "Standard",
+    name: "La Classique",
+    price: 150,
+    description:
+      "A comfortable room decorated in warm tones, La Classique surrounds you with a special warmth and luxury. The perfect spot to feel pampered in pure magnificence, La Classique offers discreet elegance and a cosy, exceptional design, awash in natural light.",
+    bed: "Queen size bed 160×200 cm",
+    guestsLabel: "Up to 2 adults with 1 baby (maximum 2 years old)",
+    areaLabel: "19 sqm",
+  },
+  {
+    slug: "la-deluxe",
+    dbAliases: ["la-deluxe", "deluxe-room"],
+    category: "Deluxe",
+    name: "La Deluxe",
+    price: 230,
+    description:
+      "La Deluxe is spacious and offers contemporary and refined comfort. With a relaxing blend of natural tones and rich furnishings, the Deluxe has a pleasant, modern atmosphere. The Deluxe is perfect for both business and leisure travelers.",
+    bed: "Queen size bed 160×200 cm",
+    guestsLabel: "Up to 3 people",
+    areaLabel: "30 sqm",
+  },
+  {
+    slug: "la-superieure",
+    dbAliases: ["la-superieure", "royal-suite"],
+    category: "Suite",
+    name: "The Superior",
+    price: 350,
+    description:
+      "Spacious and bright, the Superior offers a contemporary style with an Art Deco twist. The pure lines, the art of Zellige and cedar wood contribute to offer you a luxurious stay in a setting where the traditional blends perfectly with the modern. Admire the patio and the rooftops of Fez from your balcony available in some of the Superior rooms. The fireplace invites you to cozy moments in winter…",
+    bed: "King size bed 180×200 cm",
+    guestsLabel: "Up to 3 people",
+    areaLabel: "36 sqm",
+  },
+  {
+    slug: "la-lys-family",
+    dbAliases: ["la-lys-family"],
+    category: "Suite",
+    name: "La Lys Family",
+    price: 450,
+    description:
+      "Fancy gathering the whole family or friends? Then our spacious Lys Family is perfect! The two-bedroom Lys Family has two private bathrooms with walk-in shower. Overlooking the Riad's patio, the Lys Family is elegant, bright, and lavishly furnished to create a modern atmosphere with an oriental twist.",
+    extraNote:
+      "The Lys Family can accommodate up to 5 people, including children and adolescents aged 0 to 18 years.",
+    bed: "1 queen size bed 160×200 cm · 2 twin beds 100×200 cm",
+    guestsLabel: "Up to 5 people",
+    areaLabel: "38 sqm",
+  },
+];
+
+const categories: ("All" | RoomCategory)[] = ["All", "Suite", "Deluxe", "Standard"];
+
+const inRoomAmenities = [
+  "Smart TV",
+  "Latest-generation laptop safe",
+  "Minibar",
+  "Nespresso machine",
+  "Tea making facilities",
+];
+
+const bathroomAmenities = [
+  "Italian shower, toilet and bidet",
+  "Hairdryer",
+  "Soft bath sheets and bathrobes",
+  "Botanika neroli-based bath products",
+];
+
+function matchDbRow(rows: { slug: string; name?: string; price_per_night: number }[], aliases: string[]) {
+  const bySlug = rows.find((r) => aliases.includes(r.slug));
+  if (bySlug) return bySlug;
+  return undefined;
+}
+
+function RoomGallery({ images, altBase }: { images: string[]; altBase: string }) {
+  const [active, setActive] = useState(0);
+  const safe = images.length ? images : [photo.roomDeluxe];
+  const main = safe[Math.min(active, safe.length - 1)];
+
+  return (
+    <div className="space-y-3">
+      <div className="overflow-hidden aspect-[4/3]">
+        <img src={main} alt={`${altBase} — photo ${active + 1}`} className="w-full h-full object-cover hover:scale-105 transition-transform duration-700" loading="lazy" width={1280} height={960} />
+      </div>
+      {safe.length > 1 && (
+        <div className="flex flex-wrap gap-2">
+          {safe.map((src, i) => (
+            <button
+              key={src}
+              type="button"
+              onClick={() => setActive(i)}
+              className={`relative h-14 w-20 sm:h-16 sm:w-24 overflow-hidden border-2 transition-colors ${active === i ? "border-gold" : "border-transparent opacity-80 hover:opacity-100"}`}
+              aria-label={`Show photo ${i + 1}`}
+            >
+              <img src={src} alt="" className="w-full h-full object-cover" loading="lazy" width={160} height={112} />
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+const Rooms = () => {
+  const [filter, setFilter] = useState<"All" | RoomCategory>("All");
+  // const [dbRooms, setDbRooms] = useState<{ id: string; slug: string; price_per_night: number; name: string }[]>([]);
+  const { format } = useCurrency();
+
+  // useEffect(() => {
+  //   api.listRooms({ is_available: true }).then(({ data }) => {
+  //     console.log("DB Rooms loaded:", data);
+  //     if (data) {
+  //       const sorted = [...data].sort((a, b) => Number(b.price_per_night) - Number(a.price_per_night));
+  //       setDbRooms(sorted as { id: string; slug: string; price_per_night: number; name: string }[]);
+  //     }
+  //   });
+  // }, []);
+
+  console.log("Static rooms:", staticRooms);
+
+  const visibleRooms = useMemo(() => {
+    return staticRooms.filter((r) => filter === "All" || r.category === filter);
+  }, [filter]);
+
+  return (
+    <Layout>
+      <section className="relative h-[55vh] min-h-[380px] flex items-center justify-center overflow-hidden">
+        <video className="absolute inset-0 w-full h-full object-cover" autoPlay muted loop playsInline poster={photo.roomHeroBanner} aria-label="Dar Lys accommodations">
+          <source src={video.homeHero} type="video/mp4" />
+        </video>
+        <div className="overlay-dark" />
+        <div className="relative z-10 text-center px-4 max-w-3xl mx-auto">
+          <p className="text-gold-light text-sm tracking-[0.4em] uppercase font-body mb-4">Accommodation</p>
+          <h1 className="text-4xl sm:text-5xl lg:text-6xl font-display font-bold text-cream">Rooms & Suites</h1>
+          <p className="text-cream/80 mt-5 font-body text-sm sm:text-base leading-relaxed">
+            Dar Lys has 18 rooms, all decorated with taste and originality. They are equipped with every modern comfort to make your stay in Fez memorable.
+          </p>
+        </div>
+      </section>
+
+      <section className="section-padding bg-cream border-b border-border">
+        <div className="container-luxury max-w-4xl">
+          <motion.div {...fadeUp} className="prose prose-neutral max-w-none font-body text-muted-foreground leading-relaxed space-y-4">
+            <p>
+              Bright and cozy, the rooms open onto the patio and offer exceptional comfort for a soft and pleasant night. Smart TV, latest-generation safety box and minibar, Nespresso coffee machine, tea facilities — everything has been designed to give you a true home away from home.
+            </p>
+            <p>Our bathrooms feature an Italian shower, toilet and bidet, and a hairdryer.</p>
+            <p>
+              Soft bath sheets and bathrobes complement Botanika&apos;s neroli-based beauty products for a moment of relaxation and well-being.
+            </p>
+            <p>
+              Dar Lys cares about its impact on the environment and local communities. We have chosen suppliers and partners in line with our values. Our bathrooms and spa use refill dispensers with Botanika products — a Moroccan brand offering ecological formulas: no parabens, no aluminum salts, no GMOs, and not tested on animals.
+            </p>
+          </motion.div>
+          <div className="grid sm:grid-cols-2 gap-8 mt-10">
+            <motion.div {...fadeUp} transition={{ delay: 0.05, duration: 0.7 }}>
+              <h3 className="text-xs tracking-[0.2em] uppercase font-body text-gold mb-3">In your room</h3>
+              <ul className="space-y-2 text-sm text-charcoal-light font-body">
+                {inRoomAmenities.map((a) => (
+                  <li key={a} className="flex items-start gap-2">
+                    <Check className="w-4 h-4 text-gold shrink-0 mt-0.5" /> {a}
+                  </li>
+                ))}
+              </ul>
+            </motion.div>
+            <motion.div {...fadeUp} transition={{ delay: 0.1, duration: 0.7 }}>
+              <h3 className="text-xs tracking-[0.2em] uppercase font-body text-gold mb-3">Bath & care</h3>
+              <ul className="space-y-2 text-sm text-charcoal-light font-body">
+                {bathroomAmenities.map((a) => (
+                  <li key={a} className="flex items-start gap-2">
+                    <Check className="w-4 h-4 text-gold shrink-0 mt-0.5" /> {a}
+                  </li>
+                ))}
+              </ul>
+            </motion.div>
+          </div>
+        </div>
+      </section>
+
+      <section className="section-padding bg-cream-dark/30">
+        <div className="container-luxury">
+          <SectionHeading subtitle="Your stay" title="Choose your room" description="Four room categories, each with its own character — all opening onto the life of the riad." />
+
+          <div className="flex justify-center gap-3 mb-12 flex-wrap">
+            {categories.map((cat) => (
+              <button
+                key={cat}
+                type="button"
+                onClick={() => setFilter(cat)}
+                className={`px-5 py-2 text-xs tracking-[0.15em] uppercase font-body transition-all duration-300 ${
+                  filter === cat ? "bg-gold text-cream" : "bg-transparent text-charcoal border border-border hover:border-gold hover:text-gold"
+                }`}
+              >
+                {cat}
+              </button>
+            ))}
+          </div>
+
+          <div className="space-y-20 lg:space-y-24">
+            {visibleRooms.map((room, i) => {
+              // const db = matchDbRow(dbRooms, room.dbAliases);
+              const images = roomGallery[room.slug] ?? [photo.roomDeluxe];
+              const bookingParam = room.slug;
+
+              return (
+                <motion.article key={room.slug} {...fadeUp} transition={{ delay: i * 0.06, duration: 0.7 }} className="grid lg:grid-cols-2 gap-8 lg:gap-12 items-start">
+                  <div className={i % 2 === 1 ? "lg:order-2" : ""}>
+                    <RoomGallery images={images} altBase={room.name} />
+                  </div>
+                  <div>
+                    <p className="text-xs tracking-[0.25em] uppercase font-body text-gold mb-2">{room.category}</p>
+                    <h2 className="text-2xl sm:text-3xl font-display font-bold text-charcoal mb-4">{room.name}</h2>
+                    <div className="flex flex-wrap gap-x-6 gap-y-2 mb-4 text-sm text-muted-foreground font-body">
+                      <span className="flex items-center gap-1.5">
+                        <Maximize2 className="w-4 h-4 text-gold shrink-0" /> {room.areaLabel}
+                      </span>
+                      <span className="flex items-center gap-1.5">
+                        <Users className="w-4 h-4 text-gold shrink-0" /> {room.guestsLabel}
+                      </span>
+                      <span className="flex items-center gap-1.5">
+                        <Wifi className="w-4 h-4 text-gold shrink-0" /> WiFi
+                      </span>
+                    </div>
+                    <div className="flex items-start gap-2 text-sm text-charcoal-light font-body mb-4">
+                      <Bed className="w-4 h-4 text-gold shrink-0 mt-0.5" />
+                      <span>{room.bed}</span>
+                    </div>
+                    <div className="moroccan-divider !mx-0 mb-4" />
+                    <p className="text-muted-foreground font-body leading-relaxed mb-3">{room.description}</p>
+                    {room.extraNote && <p className="text-muted-foreground font-body leading-relaxed mb-6">{room.extraNote}</p>}
+                    <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pt-2 border-t border-border">
+                      <div>
+                        <>
+                          <span className="text-sm text-muted-foreground font-body">From </span>
+                          <span className="text-2xl font-display font-bold text-gold">{format(room.price)}</span>
+                          <span className="text-sm text-muted-foreground font-body"> / night</span>
+                        </>
+                      </div>
+                      <Link to={`/booking?room=${encodeURIComponent(bookingParam)}`} className="btn-luxury text-xs text-center sm:text-left">
+                        Book now
+                      </Link>
+                    </div>
+                  </div>
+                </motion.article>
+              );
+            })}
+          </div>
+        </div>
+      </section>
+    </Layout>
+  );
+};
+
+export default Rooms;
